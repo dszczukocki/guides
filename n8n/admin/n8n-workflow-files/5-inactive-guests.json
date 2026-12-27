@@ -1,0 +1,221 @@
+{
+  "name": "IAM - Inactive guest report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "17 5 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "d196e008-6da3-4476-af18-201601ed0e18",
+      "name": "First day of month",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "bcd4efcb-81eb-4995-af2b-a3fdbbfe165a",
+              "name": "inactiveDays",
+              "value": 90,
+              "type": "number"
+            },
+            {
+              "id": "3fbb40d9-d3df-4992-a131-e62ac3521d72",
+              "name": "mailTo",
+              "value": "iam-owners@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "9b5d1a9b-b06b-48e6-afb6-c912b00a6857",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/users?$filter=userType eq 'Guest'&$select=id,displayName,mail,accountEnabled,createdDateTime,signInActivity&$top=100",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "options": {
+          "timeout": 30000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body['@odata.nextLink'] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body['@odata.nextLink'] }}",
+              "limitPagesFetched": true,
+              "maxRequests": 200,
+              "requestInterval": 500
+            }
+          }
+        }
+      },
+      "id": "0435ed0f-2182-4a89-ab1b-8d570516d478",
+      "name": "Get guests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - read only"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cfg = $('Config').first().json;\nconst pages = $input.all().map((i) => i.json);\nif (pages.some((p) => !Array.isArray(p.value))) throw new Error('A page has no \"value\" list.');\nif (pages.at(-1)['@odata.nextLink']) throw new Error('The page limit stopped the download. The list is not complete.');\n\nconst limit = Date.now() - cfg.inactiveDays * 24 * 60 * 60 * 1000;\n// Put a quote before characters that a spreadsheet reads as a formula.\nconst safe = (v) => String(v ?? '').replace(/^[=+\\-@\\t\\r]/, \"'$&\");\n\nconst rows = [];\nfor (const g of pages.flatMap((p) => p.value)) {\n  const s = g.signInActivity ?? {};\n  // Old accounts can have no \"successful\" date. Then use the dates of the sign-in attempts.\n  const dates = [s.lastSuccessfulSignInDateTime ?? null];\n  if (!dates[0]) dates.push(s.lastSignInDateTime, s.lastNonInteractiveSignInDateTime);\n  const last = Math.max(0, ...dates.filter(Boolean).map((d) => Date.parse(d)));\n  // If there is no sign-in, use the date when the account was made.\n  if ((last || Date.parse(g.createdDateTime)) >= limit) continue;\n  rows.push({ json: {\n    name: safe(g.displayName),\n    mail: safe(g.mail),\n    enabled: g.accountEnabled,\n    created: g.createdDateTime,\n    lastSignIn: last ? new Date(last).toISOString() : 'never',\n    id: g.id,\n  } });\n}\nreturn rows;"
+      },
+      "id": "6cf501df-b2e3-45cf-a37f-efa3f861578f",
+      "name": "Find inactive guests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "=inactive-guests-{{ $now.toFormat('yyyy-MM') }}.csv"
+        }
+      },
+      "id": "2f626991-1c6f-4893-afcc-aba58d03ea31",
+      "name": "Make CSV file",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "={{ $('Config').first().json.mailTo }}",
+        "subject": "=Inactive guest accounts: {{ $('Find inactive guests').all().length }}",
+        "emailFormat": "text",
+        "text": "=The attached file shows guest accounts with no sign-in in the last {{ $('Config').first().json.inactiveDays }} days.\nExamine each account. Then disable the accounts that are not necessary.",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "data"
+        }
+      },
+      "id": "3ddd55dd-70c3-4851-aadd-0b7ed203deec",
+      "name": "Send report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "First day of month": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Get guests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get guests": {
+      "main": [
+        [
+          {
+            "node": "Find inactive guests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find inactive guests": {
+      "main": [
+        [
+          {
+            "node": "Make CSV file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make CSV file": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

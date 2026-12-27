@@ -1,0 +1,74 @@
+# Adds a health check, two sample APIs, a backend-for-frontend (BFF) and Redis to compose.yaml.
+services:
+  keycloak:
+    environment:
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+    healthcheck:
+      # The Keycloak image has no curl. This test uses only bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r protocol status rest <&3; [[ $$status == 200 ]]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  shipment-api:
+    build: ./api
+    environment:
+      ISSUER: https://localhost:18443/realms/logistics
+      KC_BACKEND: http://keycloak:8080/realms/logistics
+      AUDIENCE: shipment-api
+      CLIENT_SECRET: lab-only-shipment-api-secret
+      BILLING_URL: http://billing-api:9000
+      PUBLIC_URL: http://localhost:19001
+      CORS_ORIGIN: http://localhost:5173
+    ports: ["127.0.0.1:19001:9000"]
+    depends_on: { keycloak: { condition: service_healthy } }
+
+  billing-api:
+    build: ./api
+    environment:
+      ISSUER: https://localhost:18443/realms/logistics
+      KC_BACKEND: http://keycloak:8080/realms/logistics
+      AUDIENCE: billing-api
+      PUBLIC_URL: http://localhost:19002
+    ports: ["127.0.0.1:19002:9000"]
+    depends_on: { keycloak: { condition: service_healthy } }
+
+  bff:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.13.0
+    command:
+      - --alpha-config=/etc/bff/alpha.yaml
+      - --redirect-url=http://localhost:4180/oauth2/callback
+      - --email-domain=*
+      - --cookie-secret=${BFF_COOKIE_SECRET:?Run setup.sh first}
+      - --cookie-secure=false          # Playground only. Use true with HTTPS.
+      - --cookie-samesite=lax
+      - --cookie-refresh=4m            # Less than the access token lifespan (5 min)
+      - --cookie-expire=8h
+      - --session-store-type=redis
+      - --redis-connection-url=redis://redis:6379
+      - --skip-provider-button=true
+      - --api-route=^/api/             # Send 401, not a redirect, to API calls
+      - --whitelist-domain=localhost:18443
+    volumes:
+      - ./bff/alpha.yaml:/etc/bff/alpha.yaml:ro
+    ports: ["127.0.0.1:4180:4180"]
+    depends_on: { keycloak: { condition: service_healthy }, redis: { condition: service_healthy } }
+
+  redis:
+    # Keeps the BFF sessions and locks them during a token refresh
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

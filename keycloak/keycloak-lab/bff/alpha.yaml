@@ -1,0 +1,34 @@
+# oauth2-proxy structured configuration. The browser gets only a session cookie.
+upstreamConfig:
+  upstreams:
+    - id: shipment-api
+      path: ^/api/(.*)$
+      rewriteTarget: /$1
+      uri: http://shipment-api:9000
+    - id: backoffice           # put the URL of your own web application here
+      path: /
+      static: true
+      staticCode: 200
+injectRequestHeaders:          # applies to ALL upstreams with a uri
+  - name: Authorization
+    values:
+      - claim: access_token
+        prefix: "Bearer "
+server:
+  bindAddress: 0.0.0.0:4180
+providers:
+  - id: keycloak
+    provider: oidc
+    clientID: backoffice-web
+    clientSecret: lab-only-backoffice-secret
+    scope: openid profile email
+    code_challenge_method: S256
+    loginURL: https://localhost:18443/realms/logistics/protocol/openid-connect/auth
+    redeemURL: http://keycloak:8080/realms/logistics/protocol/openid-connect/token
+    backendLogoutURL: http://keycloak:8080/realms/logistics/protocol/openid-connect/logout?id_token_hint={id_token}
+    oidcConfig:
+      issuerURL: https://localhost:18443/realms/logistics
+      skipDiscovery: true
+      jwksURL: http://keycloak:8080/realms/logistics/protocol/openid-connect/certs
+      emailClaim: email
+      audienceClaims: [aud]

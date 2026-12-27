@@ -1,0 +1,35 @@
+{
+  "realm": "partner",
+  "enabled": true,
+  "displayName": "Partner Carrier (simulated external identity provider)",
+  "sslRequired": "external",
+  "clients": [
+    {
+      "clientId": "acme-logistics",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "lab-only-broker-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["https://localhost:18443/realms/logistics/broker/partner/endpoint"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:18443/realms/logistics/broker/partner/endpoint/logout_response"
+      },
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "id.token.claim": "true", "access.token.claim": "false", "userinfo.token.claim": "true" } }
+      ]
+    }
+  ],
+  "groups": [{ "name": "carrier-agents" }],
+  "users": [
+    {
+      "id": "44444444-4444-4444-8444-444444444444", "username": "pia", "enabled": true, "email": "pia@partner.example", "emailVerified": true,
+      "firstName": "Pia", "lastName": "Partner",
+      "credentials": [{ "type": "password", "value": "Lab-Passw0rd-pia", "temporary": false }],
+      "groups": ["carrier-agents"]
+    }
+  ]
+}

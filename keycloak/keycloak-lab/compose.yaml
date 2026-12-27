@@ -1,0 +1,19 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    container_name: keycloak
+    command: start-dev --import-realm
+      --https-certificate-file=/opt/keycloak/certs/server.crt
+      --https-certificate-key-file=/opt/keycloak/certs/server.key
+      --hostname=https://localhost:18443
+      --hostname-backchannel-dynamic=true
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: pass
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18443:8443"
+    restart: unless-stopped
+    volumes:
+      - ./data/keycloak:/opt/keycloak/data/import
+      - ./data/keycloak-certs:/opt/keycloak/certs

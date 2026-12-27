@@ -1,0 +1,612 @@
+{
+  "name": "OPS - Alertmanager to Jira",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alertmanager-jira",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "id": "471ba61d-b006-4377-a8e5-ce0e8bdbbc3a",
+      "name": "Alertmanager webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b7b0b8a0-3a65-4f91-a32b-d42da999c9fb",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Alertmanager token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cc85eac9-21c0-48ee-a8a3-6e181260393c",
+              "name": "jiraUrl",
+              "value": "https://example.atlassian.net",
+              "type": "string"
+            },
+            {
+              "id": "ccf9187e-e0f9-405b-aa6d-0b12fb106fce",
+              "name": "projectKey",
+              "value": "OPS",
+              "type": "string"
+            },
+            {
+              "id": "57e84802-8615-499b-abf2-c3644c15e3f3",
+              "name": "issueType",
+              "value": "Task",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a8ab5da0-c949-4d59-aad8-aebaffab6504",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cfg = $input.first().json;\nconst alerts = cfg.body?.alerts;\nif (!Array.isArray(alerts)) throw new Error('The request has no \"alerts\" list.');\nconst oneLine = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim().slice(0, 2000);\nconst para = (s) => ({ type: 'paragraph', content: [{ type: 'text', text: s }] });\n\nreturn alerts.map((a) => {\n  if (!a.fingerprint) throw new Error('An alert has no fingerprint.');\n  const alertName = oneLine(a.labels?.alertname) || 'Unnamed alert';\n  const place = oneLine(a.labels?.instance ?? a.labels?.job);\n  const details = [\n    oneLine(a.annotations?.summary ?? a.annotations?.description) || 'No summary',\n    `Severity: ${oneLine(a.labels?.severity) || 'not set'}`,\n    `Start: ${a.startsAt}`,\n    `Runbook: ${oneLine(a.annotations?.runbook_url) || 'not set'}`,\n    `Source: ${oneLine(a.generatorURL) || 'not set'}`,\n  ];\n  return { json: {\n    fingerprint: a.fingerprint,\n    status: a.status, startsAt: a.startsAt,\n    alertName,\n    issue: { fields: {\n      project: { key: cfg.projectKey },\n      issuetype: { name: cfg.issueType },\n      summary: `[Alert] ${alertName} ${place}`.trim().slice(0, 250),\n      labels: ['alertmanager', `am-${a.fingerprint}`],\n      description: { type: 'doc', version: 1, content: details.map(para) },\n    } },\n  } };\n});"
+      },
+      "id": "815c4b47-4d3c-4510-ac70-fbc55de27106",
+      "name": "Read alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0a2fe7fe-da59-4e9d-a7cd-5192e372d411",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "firing",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3572f314-a1a7-459d-a520-8cf913da6d53",
+      "name": "Is firing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "alert_tickets"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "fingerprint",
+              "condition": "eq",
+              "keyValue": "={{ $json.fingerprint }}"
+            },
+            {
+              "keyName": "starts_at",
+              "condition": "eq",
+              "keyValue": "={{ $json.startsAt }}"
+            },
+            {
+              "keyName": "state",
+              "condition": "eq",
+              "keyValue": "open"
+            }
+          ]
+        }
+      },
+      "id": "c0f94927-f49e-4eb6-a30a-021802d009f5",
+      "name": "No open ticket",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "ec028a78-4a4b-4ceb-af70-864d086c5399",
+      "name": "One alert at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.jiraUrl }}/rest/api/3/issue",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "jiraSoftwareCloudApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.issue) }}",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "95b15970-e6b9-431c-a8bf-1dd43f090e5f",
+      "name": "Create ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -360
+      ],
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "",
+          "name": "Jira - automation account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "alert_tickets"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "fingerprint",
+              "condition": "eq",
+              "keyValue": "={{ $('One alert at a time').item.json.fingerprint }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fingerprint": "={{ $('One alert at a time').item.json.fingerprint }}",
+            "issue_key": "={{ $json.key }}",
+            "alert_name": "={{ $('One alert at a time').item.json.alertName }}",
+            "starts_at": "={{ $('One alert at a time').item.json.startsAt }}",
+            "state": "open"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fingerprint",
+              "displayName": "fingerprint",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "issue_key",
+              "displayName": "issue_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "alert_name",
+              "displayName": "alert_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "starts_at",
+              "displayName": "starts_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "state",
+              "displayName": "state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9c88f08f-169a-45f1-a6b0-cfd03dfe2464",
+      "name": "Save ticket",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -450
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "alert_tickets"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "fingerprint",
+              "condition": "eq",
+              "keyValue": "={{ $json.fingerprint }}"
+            },
+            {
+              "keyName": "state",
+              "condition": "eq",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "da66b435-812e-42b2-a3af-8e51b62542e8",
+      "name": "Get open ticket",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        880,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.jiraUrl }}/rest/api/3/issue/{{ $json.issue_key }}/comment",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "jiraSoftwareCloudApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Alertmanager: the alert is resolved. Make sure that the service is OK. Then close this ticket.' }] }] } }) }}",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "1d715c24-f04a-4a4f-ae5a-0b849a7f82c5",
+      "name": "Add comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        90
+      ],
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "",
+          "name": "Jira - automation account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "alert_tickets"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "fingerprint",
+              "condition": "eq",
+              "keyValue": "={{ $('Get open ticket').item.json.fingerprint }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "state": "closed"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "state",
+              "displayName": "state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "778a9f5d-ead5-4d43-a4c1-45d75ad9698b",
+      "name": "Set row to closed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        90
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "alert_tickets"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "state",
+              "condition": "eq",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "d26c70db-c073-46f8-a43d-1c4553c11415",
+      "name": "Get all open rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        660,
+        360
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst isOpen = (a) => rows.some((r) => r.fingerprint === a.fingerprint && (a.status !== 'firing' || r.starts_at === a.startsAt));\nconst alerts = $('Read alerts').all().map((i) => i.json);\n\n// An active alert must have an open row with the same start time. A resolved alert must not have one.\nconst bad = alerts.filter((a) => (a.status === 'firing') !== isOpen(a));\nif (bad.length > 0) {\n  const names = bad.map((a) => `${a.alertName} (${a.fingerprint})`).join(', ');\n  throw new Error(`Jira did not accept ${bad.length} of ${alerts.length} alerts: ${names}`);\n}\nreturn [{ json: { result: 'ok' } }];"
+      },
+      "id": "938015cb-e40c-4607-ac19-42c0e5f60649",
+      "name": "Check result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "Alertmanager webhook": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Read alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read alerts": {
+      "main": [
+        [
+          {
+            "node": "Is firing?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get all open rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is firing?": {
+      "main": [
+        [
+          {
+            "node": "No open ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get open ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No open ticket": {
+      "main": [
+        [
+          {
+            "node": "One alert at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One alert at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Create ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create ticket": {
+      "main": [
+        [
+          {
+            "node": "Save ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One alert at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save ticket": {
+      "main": [
+        [
+          {
+            "node": "One alert at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get open ticket": {
+      "main": [
+        [
+          {
+            "node": "Add comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add comment": {
+      "main": [
+        [
+          {
+            "node": "Set row to closed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get all open rows": {
+      "main": [
+        [
+          {
+            "node": "Check result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "name": "M365 - License capacity check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "43 7 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "0703b1f9-88ab-4189-acfa-bffaedf2d1cd",
+      "name": "Every Monday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9f4cdb80-18b1-4712-adc6-001e216042a2",
+              "name": "watchedSkus",
+              "value": "SPE_E3, SPE_E5, POWER_BI_PRO",
+              "type": "string"
+            },
+            {
+              "id": "33085031-e7d2-45d8-a3e6-00fb891b5153",
+              "name": "minimumFree",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "3fbb40d9-d3df-4992-a131-e62ac3521d72",
+              "name": "mailTo",
+              "value": "it-purchasing@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "8154d018-9f1e-4382-a9c1-77d70a982c5b",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/subscribedSkus",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "385bc9d9-a055-4e3c-ab2d-153b8508348f",
+      "name": "Get licenses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - read only"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cfg = $('Config').first().json;\nconst skus = $input.first().json.value;\nif (!Array.isArray(skus) || skus.length === 0) {\n  throw new Error('Microsoft Graph returned no licenses. Examine the permissions.');\n}\nconst lines = [];\nfor (const name of cfg.watchedSkus.split(',').map((s) => s.trim()).filter(Boolean)) {\n  const sku = skus.find((s) => s.skuPartNumber === name);\n  if (!sku) {\n    lines.push(`${name}: the tenant does not have this license.`);\n    continue;\n  }\n  const free = sku.prepaidUnits.enabled - sku.consumedUnits;\n  if (sku.capabilityStatus !== 'Enabled' || free < cfg.minimumFree) {\n    lines.push(`${name}: ${free} free of ${sku.prepaidUnits.enabled}. Status: ${sku.capabilityStatus}.`);\n  }\n}\n// An empty list stops the workflow here. No e-mail is sent.\nif (lines.length === 0) return [];\nreturn [{ json: {\n  subject: `Microsoft 365: ${lines.length} license type(s) below the limit`,\n  text: `Limit: ${cfg.minimumFree} free licenses.\\n\\n${lines.join('\\n')}`,\n} }];"
+      },
+      "id": "07f72ccc-31f1-42b9-ac8a-6f8c67215b42",
+      "name": "Find low licenses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "={{ $('Config').first().json.mailTo }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "89a75a1f-09f1-432a-a9ea-6a68484703c8",
+      "name": "Send e-mail",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Monday": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Get licenses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get licenses": {
+      "main": [
+        [
+          {
+            "node": "Find low licenses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find low licenses": {
+      "main": [
+        [
+          {
+            "node": "Send e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "name": "OPS - Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "609ae1f8-e693-4599-ad70-55f685004f1e",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const d = $input.first().json;\n// A trigger error has the data in \"trigger\". Other errors have it in \"execution\".\nconst err = d.execution?.error ?? d.trigger?.error ?? {};\nconst name = d.workflow?.name ?? 'Unknown workflow';\nconst text = [\n  `Workflow: ${name}`,\n  `Node: ${d.execution?.lastNodeExecuted ?? 'trigger'}`,\n  `Error: ${String(err.message ?? 'No message').slice(0, 500)}`,\n  `Link: ${d.execution?.url ?? 'not available'}`,\n].join('\\n');\nreturn [{ json: { subject: `n8n error: ${name}`, text } }];"
+      },
+      "id": "7ab7a303-3a25-4528-a999-d01a8160e1e6",
+      "name": "Make message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#ops-automation"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "f210c66f-9a15-4c63-a2a8-d03bfbee17a1",
+      "name": "Send to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack - operations"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "ops@example.com",
+        "subject": "={{ $('Make message').first().json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $('Make message').first().json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "4a1855e6-28ae-4046-a4bc-c1d341f48057",
+      "name": "Send e-mail instead",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        180
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Make message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make message": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Slack": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Send e-mail instead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

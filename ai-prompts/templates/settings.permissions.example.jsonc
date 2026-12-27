@@ -1,0 +1,102 @@
+// TEMPLATE: a permission and sandbox policy sketch for a Java/Spring repo, in Claude Code style.
+// This is not live config. Merge it by hand into .claude/settings.json and strip the comments,
+// because settings.json is plain JSON.
+// Key names were checked against the docs in 2026-12:
+//   https://code.claude.com/docs/en/permissions
+//   https://code.claude.com/docs/en/settings-reference
+//   https://code.claude.com/docs/en/sandboxing
+// Docs-checked is not the same as tested. Confirm everything against your installed version.
+//
+// Principles (SAF §3 in agent-safety-and-permissions.md):
+//  - The sandbox is the real boundary. Command patterns are a speed bump, because `bash -c`,
+//    pipes and env-var prefixes get around them.
+//  - Deny wins. Rules from every scope (managed, user, project, local) are merged, and a deny
+//    anywhere beats an allow anywhere. Put the secret-path denies at USER level too, because
+//    a cloned repo controls its own project settings.
+//  - Never allowlist interpreters, and treat build/test tools (mvn, gradle, npm test) as
+//    interpreters. Once the agent can edit src/**, running the tests means running code it
+//    wrote. That gets around every curl/wget deny below unless the OS sandbox blocks the network.
+//  - Allowlist only read-only commands, and deny their escape flags (fd -x, rg --pre,
+//    git --output). That cuts approval fatigue, so the prompts you still get mean something.
+//  - `Bash(git diff *)` (space form, the current documented style) is the same as `Bash(git diff:*)`.
+{
+  "permissions": {
+    // Use bypass modes only in throwaway VMs. Deny rules still apply there.
+    "defaultMode": "default",
+
+    "allow": [
+      "Read(./**)",
+      "Edit(./src/**)", "Edit(./docs/**)",
+      // "Mostly read-only": each of these has an exec/write escape flag, which is denied below.
+      "Bash(git status)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
+      "Bash(rg *)", "Bash(fd *)", "Bash(jq *)"
+      // Optional, and only if the sandbox below is enabled with a network allowlist:
+      // allowing ONE exact test command, e.g. "Bash(mvn -q test)", allows code execution.
+      // Accept that knowingly or leave it under "ask".
+    ],
+
+    "ask": [
+      "Bash(git commit *)",
+      "Bash(mvn *)", "Bash(gradle *)",   // builds and tests execute arbitrary code (plugins, tests)
+      "WebFetch"                         // untrusted content: the injection leg of the trifecta
+    ],
+
+    "deny": [
+      // Secrets. This blocks the built-in Read tool. sandbox.filesystem.denyRead below
+      // covers Bash subprocesses. Keep both, because neither covers the other.
+      "Read(**/.env*)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.kube/**)",
+      "Read(**/*.pem)", "Read(**/*.key)", "Read(~/.m2/settings.xml)",
+
+      // Escape flags of the allowed "read-only" commands: fd -x/--exec run commands, rg --pre runs a
+      // preprocessor, git --output=<file> writes files. These are pattern rules, so they slow an agent
+      // down rather than stop it.
+      "Bash(fd * -x *)", "Bash(fd * --exec*)", "Bash(rg * --pre*)", "Bash(git * --output*)",
+
+      // The guardrail surface: agents don't edit their own cage.
+      // These deny the Edit/Write TOOLS only. A Bash command can still write these paths if they're
+      // inside sandbox.filesystem.allowWrite ["."]. Two controls actually hold:
+      //   1. a sandbox write restriction on them (a denyWrite-style key may exist [verify]);
+      //   2. the CODEOWNERS + pre-commit tripwire in SAF §7.
+      "Edit(./.claude/**)", "Edit(./.mcp.json)", "Edit(./.github/workflows/**)", "Edit(./CODEOWNERS)",
+
+      // Irreversible or outward-facing actions: blocked for the agent; a human runs these by hand (deny beats ask).
+      "Bash(git push *)", "Bash(git reset --hard *)", "Bash(git clean *)",
+      "Bash(rm -rf *)",
+      "Bash(curl *)", "Bash(wget *)", "Bash(ssh *)", "Bash(scp *)",
+      "Bash(kubectl *)", "Bash(terraform apply *)",
+      "Bash(gh pr merge *)", "Bash(gh api *)"
+    ]
+  },
+
+  // OS-level enforcement. This is what still holds when a command pattern is bypassed.
+  "sandbox": {
+    "enabled": true,
+    "filesystem": {
+      "allowWrite": [".", "{{temp_dir}}"],
+      "denyRead": ["~/.ssh", "~/.aws", "~/.kube", "**/.env*"]   // Bash subprocesses only, not the Read tool
+    },
+    "network": {
+      // Applies to sandboxed commands. It does NOT grant WebFetch; that stays under permissions.
+      "allowedDomains": ["repo.maven.apache.org", "registry.npmjs.org"]
+    }
+  },
+
+  // Audit every tool call to a log the agent can't write to (SAF §7). The script isn't included:
+  // it appends the redacted stdin JSON plus a timestamp and the event name.
+  // PreToolUse records the call. PostToolUse / PostToolUseFailure record the outcome, because no
+  // outcome exists before the tool runs. "*" matches all tools [verify matcher syntax].
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "*",
+        "hooks": [ { "type": "command", "command": "~/.local/bin/agent-audit-log.sh pre" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*",
+        "hooks": [ { "type": "command", "command": "~/.local/bin/agent-audit-log.sh post" } ] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "*",
+        "hooks": [ { "type": "command", "command": "~/.local/bin/agent-audit-log.sh failure" } ] }
+    ]
+  }
+}

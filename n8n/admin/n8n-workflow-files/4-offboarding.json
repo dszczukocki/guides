@@ -1,0 +1,958 @@
+{
+  "name": "IAM - Offboarding with approval",
+  "nodes": [
+    {
+      "parameters": {
+        "authentication": "n8nUserAuth",
+        "formTitle": "Offboarding request",
+        "formDescription": "Use this form on the last day of work. The security team must approve the request. If you do not get an e-mail in 25 hours, the account is possibly still active. Speak to the IT team.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Employee sign-in name",
+              "fieldName": "employee",
+              "fieldType": "email",
+              "placeholder": "name@example.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "HR ticket",
+              "fieldName": "ticket",
+              "fieldType": "text",
+              "placeholder": "HR-1234",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "path": "offboarding"
+        }
+      },
+      "id": "4d9c1cd9-d6fd-4c5f-a964-fc1a323d00ea",
+      "name": "Offboarding request",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "c6d44a00-addb-4fcf-a241-4ca302b41ec7"
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "040ef1b4-438d-43b7-ad76-4d9c45ee5b05",
+              "name": "approverMail",
+              "value": "security-duty@example.com",
+              "type": "string"
+            },
+            {
+              "id": "5a5d46b2-7705-4f9c-a61c-39639014e37e",
+              "name": "allowedDomain",
+              "value": "example.com",
+              "type": "string"
+            },
+            {
+              "id": "50966609-8669-4192-a7d9-76da75659748",
+              "name": "allowedRequesters",
+              "value": "hr1@example.com, hr2@example.com",
+              "type": "string"
+            },
+            {
+              "id": "87a4635b-1bbe-4519-a3dd-ee138dbb40a3",
+              "name": "protectedAccounts",
+              "value": "breakglass1@example.com, breakglass2@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "cadb21dd-9c14-4a8f-a23d-8373a7ec6e91",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const f = $input.first().json;\nconst employee = String(f.employee ?? '').trim().toLowerCase();\nconst ticket = String(f.ticket ?? '').trim().toUpperCase();\nconst requester = f.user?.email;\nconst list = (s) => s.toLowerCase().split(',').map((x) => x.trim());\n\nif (!/^[a-z0-9._'-]+@[a-z0-9.-]+$/.test(employee)) throw new Error('The sign-in name is not correct.');\nif (employee.split('@')[1] !== f.allowedDomain) throw new Error('The domain is not permitted.');\nif (!/^HR-\\d+$/.test(ticket)) throw new Error('The HR ticket number is not correct.');\nif (!requester) throw new Error('The form output has no requester e-mail address.');\nif (!list(f.allowedRequesters).includes(requester.toLowerCase())) {\n  throw new Error('This person cannot send requests.');\n}\nif (list(f.protectedAccounts).includes(employee)) throw new Error('This account is protected. Use the manual procedure.');\nif (employee === requester.toLowerCase()) throw new Error('A requester cannot offboard their own account.');\nreturn [{ json: { employee, ticket, requester } }];"
+      },
+      "id": "05ec7f5e-9f42-4dd7-a2df-412b86d786c0",
+      "name": "Check request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ encodeURIComponent($json.employee) }}?$select=id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "c6a2992f-147d-4fe3-aaa3-8a1a3404d765",
+      "name": "Get user",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - offboarding"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const u = $input.first().json;\nconst req = $('Check request').first().json;\nif (!u.id) throw new Error('Microsoft Graph did not find the user.');\nif (u.onPremisesSyncEnabled) {\n  throw new Error(`${req.employee} comes from Active Directory. Disable the account there.`);\n}\nreturn [{ json: { ...req, id: u.id, displayName: u.displayName } }];"
+      },
+      "id": "588a4339-662c-46c4-aa6e-09ef93e78d95",
+      "name": "Check user",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "offboarding_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "execution_id": "={{ $execution.id }}",
+            "employee": "={{ $json.employee }}",
+            "ticket": "={{ $json.ticket }}",
+            "requester": "={{ $json.requester }}",
+            "approver": "",
+            "result": "waiting"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "employee",
+              "displayName": "employee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ticket",
+              "displayName": "ticket",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "requester",
+              "displayName": "requester",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approver",
+              "displayName": "approver",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "abcb0562-0fdf-4f1a-a441-256927ddd8a5",
+      "name": "Log request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "={{ $('Config').first().json.approverMail }}",
+        "subject": "=Approval necessary: offboarding of {{ $('Check user').first().json.displayName }}",
+        "emailFormat": "text",
+        "text": "=Employee: {{ $('Check user').first().json.displayName }} ({{ $('Check user').first().json.employee }})\nHR ticket: {{ $('Check user').first().json.ticket }}\nRequester: {{ $('Check user').first().json.requester }}\n\nApprove or reject in 24 hours:\n{{ $execution.resumeFormUrl }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "568e6049-cda9-4979-aedb-ac6a2f9a6988",
+      "name": "Ask for approval",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "basicAuth",
+        "formTitle": "Offboarding approval",
+        "formDescription": "=Employee: {{ $('Check user').first().json.employee }}. HR ticket: {{ $('Check user').first().json.ticket }}. If you approve, the account is disabled immediately.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldName": "decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve"
+                  },
+                  {
+                    "option": "Reject"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Your name",
+              "fieldName": "approver",
+              "fieldType": "text",
+              "requiredField": true
+            }
+          ]
+        },
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 24,
+        "resumeUnit": "hours",
+        "options": {}
+      },
+      "id": "2b169dbf-9cdb-4995-ac19-d372db2a21b3",
+      "name": "Wait for approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        0
+      ],
+      "webhookId": "f10c0b81-bf15-46d4-a260-29e16c50b682",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "",
+          "name": "Approval form"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json;\n// The names of the form fields can be different in your version. Read the two names.\nconst decision = r.decision ?? r.Decision;\nconst approver = r.approver ?? r['Your name'] ?? 'none';\nif (r.submittedAt && !decision) throw new Error('The form has no decision. Examine the field names.');\n\n// If the time limit ends, the form data is not there. The result is then \"expired\".\nlet result = 'expired';\nif (decision === 'Approve') result = 'approved';\nif (decision === 'Reject') result = 'rejected';\nreturn [{ json: { result, approver } }];"
+      },
+      "id": "7d9603b7-4b82-49c1-a6d0-2f4c86796230",
+      "name": "Read decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "offboarding_log"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "condition": "eq",
+              "keyValue": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "approver": "={{ $json.approver }}",
+            "result": "={{ $json.result }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "approver",
+              "displayName": "approver",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c4b390c8-e7dd-46bc-a6d4-ae72791ef0ab",
+      "name": "Log decision",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f4877397-52d8-444a-a034-e441f66bdb8b",
+              "leftValue": "={{ $('Read decision').first().json.result }}",
+              "rightValue": "approved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "38c4ed26-c046-451f-a674-147fb3ac9ebb",
+      "name": "Is approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $('Check user').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{ \"accountEnabled\": false }",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "957c1e81-0f2a-4284-a256-de8dc9f2ddfa",
+      "name": "Disable account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -180
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - offboarding"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "offboarding_log"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "condition": "eq",
+              "keyValue": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result": "disabled"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5640094f-500d-4c2f-a5d2-046e65ac76f3",
+      "name": "Log account change",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        -180
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $('Check user').first().json.id }}/revokeSignInSessions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a7f31be3-dfdd-45a1-a8b2-b86c09386d55",
+      "name": "Revoke sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -180
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - offboarding"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "581b6e6c-5bf1-4471-a592-049ce66a63e9",
+      "name": "Wait 30 seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        -180
+      ],
+      "webhookId": "33f3392a-a738-4dcc-a287-be95d4649262"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $('Check user').first().json.id }}?$select=accountEnabled",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "c413bd80-ce32-489e-ad0a-44a02790aca7",
+      "name": "Read account state",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        -180
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "",
+          "name": "Graph - offboarding"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "dfdfce2a-54a2-4bad-a7cd-e9e5293d7fdf",
+              "leftValue": "={{ $json.accountEnabled }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d37337bf-95b8-4aeb-a7ac-d15757002117",
+      "name": "Is disabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3520,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "offboarding_log"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "condition": "eq",
+              "keyValue": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result": "completed"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "48e6d6f4-ba6e-4965-aa98-7b3d828bb1a5",
+      "name": "Log completion",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        3740,
+        -270
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "={{ $('Check user').first().json.requester }}",
+        "subject": "=Offboarding completed: {{ $('Check user').first().json.displayName }}",
+        "emailFormat": "text",
+        "text": "=The account {{ $('Check user').first().json.employee }} is disabled and its sessions are revoked.\nHR ticket: {{ $('Check user').first().json.ticket }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "d0e8ed08-d88e-4dc0-a927-a1886452e2af",
+      "name": "Tell requester: done",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        3960,
+        -270
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "errorMessage": "=The account {{ $('Check user').first().json.employee }} is not disabled. Disable it manually now."
+      },
+      "id": "aa68f0db-86c0-479f-a07a-1d36b1454f6b",
+      "name": "Stop with error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3740,
+        -90
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "={{ $('Check user').first().json.requester }}",
+        "subject": "=Offboarding NOT done: {{ $('Check user').first().json.displayName }}",
+        "emailFormat": "text",
+        "text": "=The request is {{ $('Read decision').first().json.result }}. The account {{ $('Check user').first().json.employee }} is not changed.\nHR ticket: {{ $('Check user').first().json.ticket }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ad780b23-4bdb-48ac-a5f8-94c41a4ff83a",
+      "name": "Tell requester: not done",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2420,
+        180
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP - operations"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Offboarding request": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Check request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check request": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Check user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check user": {
+      "main": [
+        [
+          {
+            "node": "Log request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log request": {
+      "main": [
+        [
+          {
+            "node": "Ask for approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask for approval": {
+      "main": [
+        [
+          {
+            "node": "Wait for approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for approval": {
+      "main": [
+        [
+          {
+            "node": "Read decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read decision": {
+      "main": [
+        [
+          {
+            "node": "Log decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log decision": {
+      "main": [
+        [
+          {
+            "node": "Is approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is approved?": {
+      "main": [
+        [
+          {
+            "node": "Disable account",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell requester: not done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Disable account": {
+      "main": [
+        [
+          {
+            "node": "Log account change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log account change": {
+      "main": [
+        [
+          {
+            "node": "Revoke sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revoke sessions": {
+      "main": [
+        [
+          {
+            "node": "Wait 30 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 30 seconds": {
+      "main": [
+        [
+          {
+            "node": "Read account state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read account state": {
+      "main": [
+        [
+          {
+            "node": "Is disabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is disabled?": {
+      "main": [
+        [
+          {
+            "node": "Log completion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop with error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log completion": {
+      "main": [
+        [
+          {
+            "node": "Tell requester: done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

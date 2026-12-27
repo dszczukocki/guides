@@ -1,0 +1,14 @@
+# Keys, tokens and secrets of the lab. Never put them into Git.
+.env
+pki/
+keys/
+export/
+data/keycloak-certs/
+login.html
+*tokens*.json
+exchanged.json
+device.json
+par.json
+# User files from a full export (password hashes).
+# An exported logistics-realm.json contains private keys and client secrets. Do not commit it.
+data/keycloak/*-users-*.json
